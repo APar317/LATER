@@ -1,14 +1,18 @@
 import os
+import re
 import sqlite3
 import secrets
+import ssl
 import string
 import tempfile
 from contextlib import contextmanager
+from urllib.parse import unquote, urlparse
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 IS_VERCEL = bool(os.environ.get("VERCEL") or os.environ.get("VERCEL_ENV"))
 DATA_DIR = tempfile.gettempdir() if (IS_VERCEL or not os.access(BASE_DIR, os.W_OK)) else BASE_DIR
 DB_PATH = os.environ.get("LATER_DB_PATH", os.path.join(DATA_DIR, "later.db"))
+DATABASE_URL = (os.environ.get("DATABASE_URL") or os.environ.get("POSTGRES_URL") or "").strip()
 
 DEFAULT_CATEGORIES = [
     "Electronics",
@@ -86,7 +90,107 @@ INCOME_SOURCES = [
 ]
 
 
-def get_connection() -> sqlite3.Connection:
+def _qmark_to_pct(sql: str) -> str:
+    """Convert SQLite ? placeholders to %s outside single-quoted literals."""
+    out = []
+    in_quote = False
+    i = 0
+    while i < len(sql):
+        ch = sql[i]
+        if ch == "'":
+            out.append(ch)
+            if in_quote and i + 1 < len(sql) and sql[i + 1] == "'":
+                out.append("'")
+                i += 2
+                continue
+            in_quote = not in_quote
+        elif ch == "?" and not in_quote:
+            out.append("%s")
+        elif ch == "%" and not in_quote:
+            out.append("%%")
+        else:
+            out.append(ch)
+        i += 1
+    return "".join(out)
+
+
+class _PgCursorWrapper:
+    def __init__(self, cur):
+        self._cur = cur
+        self._cols = [d[0] for d in cur.description] if cur.description else []
+
+    def fetchone(self):
+        row = self._cur.fetchone()
+        if row is None:
+            return None
+        return dict(zip(self._cols, row))
+
+    def fetchall(self):
+        rows = self._cur.fetchall()
+        return [dict(zip(self._cols, r)) for r in rows]
+
+
+class _PgConnectionWrapper:
+    def __init__(self, raw_conn):
+        self._conn = raw_conn
+
+    def execute(self, sql: str, params=()):
+        cur = self._conn.cursor()
+        pg_sql = _qmark_to_pct(sql)
+        cur.execute(pg_sql, tuple(params) if params else ())
+        return _PgCursorWrapper(cur)
+
+    def executescript(self, ddl: str):
+        pg_ddl = ddl.replace(
+            "strftime('%Y-%m-%dT%H:%M:%fZ', 'now')",
+            "to_char(now() AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"')",
+        )
+        cur = self._conn.cursor()
+        for stmt in pg_ddl.split(";"):
+            clean = "\n".join(
+                line for line in stmt.splitlines() if not line.strip().startswith("--")
+            ).strip()
+            if clean:
+                cur.execute(clean)
+
+    def commit(self):
+        self._conn.commit()
+
+    def rollback(self):
+        self._conn.rollback()
+
+    def close(self):
+        self._conn.close()
+
+
+def _connect_postgres():
+    import pg8000.dbapi
+
+    parsed = urlparse(DATABASE_URL)
+    host = parsed.hostname or "localhost"
+    port = parsed.port or 5432
+    database = (parsed.path or "/postgres").lstrip("/")
+    user = unquote(parsed.username or "")
+    password = unquote(parsed.password or "")
+
+    use_ssl = host not in {"localhost", "127.0.0.1"} and "sslmode=disable" not in DATABASE_URL
+    ssl_ctx = ssl.create_default_context() if use_ssl else None
+
+    raw = pg8000.dbapi.connect(
+        user=user,
+        password=password,
+        host=host,
+        port=port,
+        database=database,
+        ssl_context=ssl_ctx,
+        timeout=15,
+    )
+    return _PgConnectionWrapper(raw)
+
+
+def get_connection():
+    if DATABASE_URL:
+        return _connect_postgres()
     conn = sqlite3.connect(DB_PATH, check_same_thread=False)
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA foreign_keys = ON;")
@@ -420,10 +524,20 @@ def init_db() -> None:
         # Seed default personal expense categories idempotently
         for idx, cat in enumerate(PERSONAL_EXPENSE_CATEGORIES):
             cid = f"default-cat-{idx+1}"
-            conn.execute(
-                """
-                INSERT OR IGNORE INTO personal_expense_categories (id, user_id, name, color, is_default)
-                VALUES (?, NULL, ?, ?, 1)
-                """,
-                (cid, cat["name"], cat["color"]),
-            )
+            if DATABASE_URL:
+                conn.execute(
+                    """
+                    INSERT INTO personal_expense_categories (id, user_id, name, color, is_default)
+                    VALUES (?, NULL, ?, ?, 1)
+                    ON CONFLICT (id) DO NOTHING
+                    """,
+                    (cid, cat["name"], cat["color"]),
+                )
+            else:
+                conn.execute(
+                    """
+                    INSERT OR IGNORE INTO personal_expense_categories (id, user_id, name, color, is_default)
+                    VALUES (?, NULL, ?, ?, 1)
+                    """,
+                    (cid, cat["name"], cat["color"]),
+                )

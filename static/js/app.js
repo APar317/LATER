@@ -7,6 +7,7 @@ import {
 } from "./charts.js";
 import { icon } from "./icons.js";
 import {
+  closeModal,
   openConfirmModal,
   openDetailModal,
   openEmailOutboxModal,
@@ -77,6 +78,7 @@ const state = {
   tripInvitePreview: null,
   authTab: "register",
   authMode: "create", // 'create' | 'join'
+  authError: "",
   notifications: [],
   unreadCount: 0,
   notifOpen: false,
@@ -203,6 +205,20 @@ async function navigate(route, push = true) {
 
 window.addEventListener("popstate", () => {
   navigate(parseInitialPath(), false);
+});
+
+window.addEventListener("later:unauthorized", () => {
+  if (!state.user) return;
+  state.user = null;
+  state.wishlists = [];
+  state.products = [];
+  state.activities = [];
+  state.analytics = null;
+  state.notifOpen = false;
+  state.authTab = "login";
+  state.authError = "Your session expired or the server restarted. Please sign in again.";
+  closeModal();
+  render();
 });
 
 document.addEventListener("click", (e) => {
@@ -583,6 +599,12 @@ function renderAuthScreen() {
             <button type="button" class="segmented-btn ${state.authTab === "register" ? "active" : ""}" id="tab-register">Get Started</button>
             <button type="button" class="segmented-btn ${state.authTab === "login" ? "active" : ""}" id="tab-login">Sign In</button>
           </div>
+
+          ${
+            state.authError
+              ? `<div class="auth-error-banner" role="alert">${icon("alert", 16)}<span>${esc(state.authError)}</span></div>`
+              : ""
+          }
 
           ${
             state.authTab === "register"
@@ -1490,19 +1512,23 @@ function bindAuthEvents() {
   const tabLog = document.getElementById("tab-login");
   tabReg?.addEventListener("click", () => {
     state.authTab = "register";
+    state.authError = "";
     render();
   });
   tabLog?.addEventListener("click", () => {
     state.authTab = "login";
+    state.authError = "";
     render();
   });
 
   document.getElementById("mode-create")?.addEventListener("click", () => {
     state.authMode = "create";
+    state.authError = "";
     render();
   });
   document.getElementById("mode-join")?.addEventListener("click", () => {
     state.authMode = "join";
+    state.authError = "";
     render();
   });
 
@@ -1510,6 +1536,7 @@ function bindAuthEvents() {
     e.preventDefault();
     const btn = document.getElementById("reg-submit-btn");
     btn.disabled = true;
+    state.authError = "";
     try {
       const res = await api.register({
         display_name: document.getElementById("reg-name").value.trim(),
@@ -1537,8 +1564,9 @@ function bindAuthEvents() {
       toast(`Welcome to LATER., ${firstName(state.user.display_name)}!`, "success");
       render();
     } catch (err) {
+      state.authError = err.message;
       toast(err.message, "error");
-      btn.disabled = false;
+      render();
     }
   });
 
@@ -1546,6 +1574,7 @@ function bindAuthEvents() {
     e.preventDefault();
     const btn = document.getElementById("login-submit-btn");
     btn.disabled = true;
+    state.authError = "";
     try {
       const res = await api.login({
         email: document.getElementById("login-email").value.trim(),
@@ -1571,8 +1600,9 @@ function bindAuthEvents() {
       toast(`Welcome back, ${firstName(state.user.display_name)}!`, "success");
       render();
     } catch (err) {
+      state.authError = err.message;
       toast(err.message, "error");
-      btn.disabled = false;
+      render();
     }
   });
 }

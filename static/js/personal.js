@@ -28,6 +28,7 @@ export const pfState = {
   goals: [],
   budgetMonth: CURRENT_YM,
   budgets: null,
+  error: null,
   calendarMonth: CURRENT_YM,
   selectedCalendarDate: null,
   historyFilters: {
@@ -58,24 +59,36 @@ export async function loadPersonalAll() {
     if (pfState.historyFilters.end_date) histParams.end_date = pfState.historyFilters.end_date;
   }
 
-  const [dash, hist, inc, goalsRes] = await Promise.all([
-    api.getPersonalDashboard(dashParams),
-    api.listPersonalExpenses(histParams),
-    api.listIncome(),
-    api.listGoals(),
-  ]);
+  try {
+    pfState.error = null;
+    const [dash, hist, inc, goalsRes] = await Promise.all([
+      api.getPersonalDashboard(dashParams),
+      api.listPersonalExpenses(histParams),
+      api.listIncome(),
+      api.listGoals(),
+    ]);
 
-  pfState.dashboard = dash;
-  pfState.categories = dash.categories || [];
-  pfState.paymentMethods = dash.payment_methods || pfState.paymentMethods;
-  pfState.incomeSources = dash.income_sources || pfState.incomeSources;
-  pfState.historyList = hist.expenses || [];
-  pfState.incomeData = inc;
-  pfState.goals = goalsRes.goals || [];
+    pfState.dashboard = dash;
+    pfState.categories = dash.categories || [];
+    pfState.paymentMethods = dash.payment_methods || pfState.paymentMethods;
+    pfState.incomeSources = dash.income_sources || pfState.incomeSources;
+    pfState.historyList = hist.expenses || [];
+    pfState.incomeData = inc;
+    pfState.goals = goalsRes.goals || [];
+  } catch (err) {
+    pfState.error = err.message || "Failed to load expenses.";
+    throw err;
+  }
 }
 
 export async function loadBudgetPlannerData() {
-  pfState.budgets = await api.getBudgets(pfState.budgetMonth);
+  try {
+    pfState.error = null;
+    pfState.budgets = await api.getBudgets(pfState.budgetMonth);
+  } catch (err) {
+    pfState.error = err.message || "Failed to load budgets.";
+    throw err;
+  }
 }
 
 function alertBadgeHtml(level, pct) {
@@ -654,6 +667,16 @@ export function renderMyExpensesPage(user) {
   const cur = user?.currency || "INR";
   const d = pfState.dashboard;
   if (!d) {
+    if (pfState.error) {
+      return `
+        <div class="empty-state">
+          <div class="empty-icon">${icon("alert", 22)}</div>
+          <h3>Could not load My Expenses</h3>
+          <p>${esc(pfState.error)}</p>
+          <button type="button" class="btn btn-primary" id="pf-retry-btn">Retry</button>
+        </div>
+      `;
+    }
     return `<div class="empty-state"><div class="boot-spinner"></div><p>Loading your expenses...</p></div>`;
   }
   const s = d.summary;
@@ -756,6 +779,16 @@ export function renderBudgetPlannerPage(user) {
   const cur = user?.currency || "INR";
   const b = pfState.budgets;
   if (!b) {
+    if (pfState.error) {
+      return `
+        <div class="empty-state">
+          <div class="empty-icon">${icon("alert", 22)}</div>
+          <h3>Could not load Budget Planner</h3>
+          <p>${esc(pfState.error)}</p>
+          <button type="button" class="btn btn-primary" id="bp-retry-btn">Retry</button>
+        </div>
+      `;
+    }
     return `<div class="empty-state"><div class="boot-spinner"></div><p>Loading Budget Planner...</p></div>`;
   }
 
@@ -897,9 +930,15 @@ export function bindMyExpensesEvents({ user, render, toast }) {
   const cur = user?.currency || "INR";
 
   const reloadAndRender = async () => {
-    await loadPersonalAll();
+    try {
+      await loadPersonalAll();
+    } catch (err) {
+      toast(err.message, "error");
+    }
     render();
   };
+
+  document.getElementById("pf-retry-btn")?.addEventListener("click", reloadAndRender);
 
   const openAdd = (existing = null) =>
     openAddPersonalExpenseModal({
@@ -1111,6 +1150,15 @@ export function bindMyExpensesEvents({ user, render, toast }) {
 }
 
 export function bindBudgetPlannerEvents({ render, toast }) {
+  document.getElementById("bp-retry-btn")?.addEventListener("click", async () => {
+    try {
+      await loadBudgetPlannerData();
+    } catch (err) {
+      toast(err.message, "error");
+    }
+    render();
+  });
+
   document.getElementById("bp-month-select")?.addEventListener("change", async (e) => {
     if (!e.target.value) return;
     pfState.budgetMonth = e.target.value;

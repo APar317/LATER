@@ -20,6 +20,9 @@ async function request(url, options = {}) {
   if (!res.ok) {
     const err = new Error(data?.error || `Request failed (${res.status})`);
     err.status = res.status;
+    if (res.status === 401 && !url.startsWith("/api/auth/")) {
+      window.dispatchEvent(new CustomEvent("later:unauthorized", { detail: { message: err.message } }));
+    }
     throw err;
   }
   return data;
