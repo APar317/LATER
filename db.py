@@ -2,10 +2,13 @@ import os
 import sqlite3
 import secrets
 import string
+import tempfile
 from contextlib import contextmanager
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
-DB_PATH = os.environ.get("LATER_DB_PATH", os.path.join(BASE_DIR, "later.db"))
+IS_VERCEL = bool(os.environ.get("VERCEL") or os.environ.get("VERCEL_ENV"))
+DATA_DIR = tempfile.gettempdir() if (IS_VERCEL or not os.access(BASE_DIR, os.W_OK)) else BASE_DIR
+DB_PATH = os.environ.get("LATER_DB_PATH", os.path.join(DATA_DIR, "later.db"))
 
 DEFAULT_CATEGORIES = [
     "Electronics",
@@ -87,7 +90,11 @@ def get_connection() -> sqlite3.Connection:
     conn = sqlite3.connect(DB_PATH, check_same_thread=False)
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA foreign_keys = ON;")
-    conn.execute("PRAGMA journal_mode = WAL;")
+    if not IS_VERCEL:
+        try:
+            conn.execute("PRAGMA journal_mode = WAL;")
+        except sqlite3.OperationalError:
+            pass
     return conn
 
 

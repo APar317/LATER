@@ -34,15 +34,17 @@ from mailer import (
 from db import (
     AVATAR_COLORS,
     BASE_DIR,
+    DATA_DIR,
     DEFAULT_CATEGORIES,
+    IS_VERCEL,
     db_session,
     generate_invite_code,
     init_db,
 )
 
-UPLOAD_DIR = os.path.join(BASE_DIR, "uploads")
+UPLOAD_DIR = os.path.join(DATA_DIR, "uploads")
 os.makedirs(UPLOAD_DIR, exist_ok=True)
-SECRET_FILE = os.path.join(BASE_DIR, ".secret_key")
+SECRET_FILE = os.path.join(DATA_DIR, ".secret_key")
 
 ALLOWED_IMAGE_EXTENSIONS = {"png", "jpg", "jpeg", "webp", "gif"}
 VALID_CURRENCIES = {"INR", "USD", "EUR", "GBP", "JPY", "AED"}
@@ -56,13 +58,23 @@ def _get_or_create_secret() -> str:
     if env_key:
         return env_key
     if os.path.exists(SECRET_FILE):
-        with open(SECRET_FILE, "r", encoding="utf-8") as f:
-            val = f.read().strip()
-            if val:
-                return val
+        try:
+            with open(SECRET_FILE, "r", encoding="utf-8") as f:
+                val = f.read().strip()
+                if val:
+                    return val
+        except OSError:
+            pass
+    if IS_VERCEL:
+        import hashlib
+        seed = os.environ.get("VERCEL_PROJECT_PRODUCTION_URL") or os.environ.get("VERCEL_URL") or "later-vercel-session"
+        return hashlib.sha256(seed.encode("utf-8")).hexdigest()
     val = secrets.token_hex(32)
-    with open(SECRET_FILE, "w", encoding="utf-8") as f:
-        f.write(val)
+    try:
+        with open(SECRET_FILE, "w", encoding="utf-8") as f:
+            f.write(val)
+    except OSError:
+        pass
     return val
 
 

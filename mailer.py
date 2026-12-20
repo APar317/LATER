@@ -9,9 +9,9 @@ from email.mime.text import MIMEText
 from flask import Blueprint, jsonify, request
 
 from auth_helpers import error_response, require_auth, utc_now_iso
-from db import BASE_DIR
+from db import DATA_DIR
 
-SMTP_CONFIG_FILE = os.path.join(BASE_DIR, ".smtp_config.json")
+SMTP_CONFIG_FILE = os.path.join(DATA_DIR, ".smtp_config.json")
 
 notifications_bp = Blueprint("notifications", __name__)
 
