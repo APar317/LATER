@@ -1,5 +1,10 @@
 {
+  "functions": {
+    "api/index.py": {
+      "includeFiles": "{templates/**,static/**,*.py}"
+    }
+  },
   "rewrites": [
-    { "source": "/(.*)", "destination": "/app.py" }
+    { "source": "/(.*)", "destination": "/api/index" }
   ]
 }
